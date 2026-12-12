@@ -411,7 +411,7 @@ input.fi::placeholder{color:var(--muted)}
 .syncdot.off{background:#b8432f}
 
 /* 관리 탭 */
-.urow{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line2)}
+.urow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--line2)}
 .urow:last-child{border-bottom:0}
 .urow .un{font-weight:800;font-size:14px}
 .urow .ui{font-size:11.5px;color:var(--muted);margin-top:2px}
@@ -419,6 +419,10 @@ input.fi::placeholder{color:var(--muted)}
 .urow .ust.warn{background:#fff1d6;color:#a5611a}
 @media (prefers-color-scheme: dark){ .urow .ust.warn{background:#2c220c;color:#e2a866} }
 .urow .mini{margin-left:auto}
+.uacts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.uacts .mini{margin-left:0}
+.mini.danger{color:#b8432f;border-color:#e2b9b1;background:var(--paper2)}
+@media (prefers-color-scheme: dark){ .mini.danger{color:#e8927f;border-color:#5a2f27} }
 .mini{
   padding:8px 11px;border-radius:10px;border:1px solid var(--line);font-size:12px;
   font-weight:750;color:var(--ink2);background:var(--paper2);white-space:nowrap;
@@ -1947,6 +1951,12 @@ async function fbPatch(p, v){
     return r.ok;
   }catch(e){ return false; }
 }
+async function fbDelete(p){
+  try{
+    const r = await fetch(fbUrl(p), { method:'DELETE', cache:'no-store' });
+    return r.ok;
+  }catch(e){ return false; }
+}
 
 /* ---------------- 작은 도구 ---------------- */
 function byId(id){ return document.getElementById(id); }
@@ -2420,6 +2430,47 @@ async function saveAccount(){
 
 /* ---------------- 마스터 관리 ---------------- */
 const TPL_LABEL = { jjc:'장재철 기준', sdw:'선두완 기준', blank:'기본 빈 템플릿' };
+
+/* 인원 삭제 — 마스터 본인 계정은 대상이 아니다 */
+function canDeleteUser(uid){
+  const u = uid ? users[uid] : null;
+  return !!(u && u.role !== 'master');
+}
+/* 삭제 뒤에 보여 줄 인원: 남은 첫 번째 사람, 없으면 마스터 본인 */
+function nextViewAfterDelete(){
+  const first = Object.keys(users).filter(function(k){ return users[k] && users[k].role !== 'master'; })[0];
+  return first || (me ? me.uid : null);
+}
+async function deleteUser(uid){
+  if(!canDeleteUser(uid)){ toast('마스터 계정은 삭제할 수 없습니다'); return false; }
+  const u = users[uid];
+  const nm = u.displayName || u.loginId || '이 계정';
+  if(!confirm(nm + ' 계정을 삭제할까요?\n저장된 근무표·임금 기록도 함께 삭제됩니다.')) return false;
+  showMask('삭제 중…');
+  const okU = await fbDelete('/users/' + uid);
+  if(!okU){
+    hideMask();
+    toast('오프라인이라 계정을 삭제하지 못했습니다. 연결 후 다시 시도해 주세요');
+    return false;
+  }
+  /* 함께 지울 기록 — 한 번 실패하면 한 번 더 시도한다 */
+  const okR = (await fbDelete('/records/' + uid)) || (await fbDelete('/records/' + uid));
+  hideMask();
+  delete users[uid];
+  delete userPushQueue[uid];
+  cacheUsers();
+  YEARS.forEach(function(y){ clearPrefix(prefix(uid, y)); });
+  renderPeopleBar();
+  if(viewUid === uid){
+    const next = nextViewAfterDelete();
+    if(next) await setView(next, year);
+  }
+  showAdmin();
+  syncTabHighlight();
+  toast(okR ? (nm + ' 계정을 삭제했습니다')
+            : (nm + ' 계정은 삭제했지만 기록 삭제는 실패했습니다. 연결 후 해당 인원을 다시 지워 주세요'));
+  return okR;
+}
 function showAdmin(){
   const app = byId('app');
   let h = '';
@@ -2431,15 +2482,18 @@ function showAdmin(){
       + '<div><div class="un">' + esc(u.displayName || u.loginId) + '</div>'
       + '<div class="ui">아이디 ' + esc(u.loginId || '') + ' · ' + (TPL_LABEL[u.base] || '기준 없음') + '</div></div>'
       + '<span class="ust' + (u.mustChange ? ' warn' : '') + '">' + (u.mustChange ? '변경 필요' : '사용 중') + '</span>'
+      + '<div class="uacts">'
       + '<button class="mini" data-open="' + uid + '">보기</button>'
       + '<button class="mini" data-reset="' + uid + '">비번 초기화</button>'
+      + '<button class="mini danger" data-del="' + uid + '">삭제</button>'
+      + '</div>'
       + '</div>';
   });
   const mu = users[me.uid] || {};
   h += '<div class="urow"><div><div class="un">' + esc(mu.displayName || '마스터') + '</div>'
      + '<div class="ui">아이디 ' + esc(mu.loginId || '') + ' · 마스터 계정</div></div>'
      + '<span class="ust">마스터</span><button class="mini" id="adAcct">계정 변경</button></div>';
-  h += '</div></div>';
+  h += '</div><div class="hintline" style="padding:0 0 10px">「삭제」는 그 사람의 계정과 저장된 근무표·임금 기록을 함께 지웁니다. 마스터 본인 계정은 삭제할 수 없습니다.</div></div>';
 
   h += '<div class="card"><div class="card-h"><h2>새 사용자 추가</h2><span class="hint">최초 로그인 시 변경 강제</span></div><div class="card-b">'
     + '<div class="formrow">'
@@ -2479,6 +2533,9 @@ function bindAdmin(){
       toast('비밀번호를 0000으로 초기화했습니다');
       showAdmin();
     });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-del]'), function(b){
+    b.addEventListener('click', function(){ deleteUser(b.getAttribute('data-del')); });
   });
   const acctBtn = byId('adAcct');
   if(acctBtn) acctBtn.addEventListener('click', openAccount);
