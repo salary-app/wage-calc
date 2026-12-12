@@ -449,7 +449,33 @@ input.fi::placeholder{color:var(--muted)}
     <input class="fi" id="liPw" type="password" autocomplete="current-password" placeholder="비밀번호">
     <div class="err" id="liErr"></div>
     <button class="btn" id="liGo">로그인</button>
-    <p class="signnote">처음 받은 아이디와 비밀번호로 로그인하면, 보안을 위해 아이디와 비밀번호를 먼저 바꾸게 됩니다.</p>
+    <button class="btn ghostline" id="liJoin">새 아이디 만들기</button>
+    <p class="signnote">처음 받은 아이디와 비밀번호로 로그인하면, 보안을 위해 아이디와 비밀번호를 먼저 바꾸게 됩니다. 아이디가 없으면 <b>새 아이디 만들기</b>에서 본인 이름으로 가입할 수 있습니다.</p>
+  </div>
+</div>
+
+<!-- ============ 새 아이디 만들기(가입) ============ -->
+<div class="screen hidden" id="scrJoin">
+  <div class="loginbox">
+    <div class="brand">
+      <div class="mark">급</div>
+      <div>
+        <h1>새 아이디 만들기</h1>
+        <p>본인 이름과 비밀번호로 시작합니다</p>
+      </div>
+    </div>
+    <div class="warnbox">가입은 <b>본인 이름</b>으로 합니다. 적은 이름이 그대로 로그인 아이디가 되고 마스터 목록에도 그 이름으로 보입니다. 급여 자료는 값이 비어 있는 기본 근무표·기준표로 시작하며, 다른 사람의 자료는 보이지 않습니다.</div>
+    <label class="fl" for="jnName">이름 (로그인 아이디)</label>
+    <input class="fi" id="jnName" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" placeholder="본인 이름 (예: 홍길동)">
+    <div class="hintline">아이디는 마스터가 누구인지 알아볼 수 있게 <b>본인 이름</b>으로 입력해 주세요. 띄어쓰기 없이 3자 이상으로 적고, 이미 쓰고 있는 이름이면 뒤에 숫자를 붙여 주세요(예: 홍길동2).</div>
+    <label class="fl" for="jnPw">비밀번호</label>
+    <input class="fi" id="jnPw" type="password" autocomplete="new-password" maxlength="64" placeholder="비밀번호 (4자 이상)">
+    <label class="fl" for="jnPw2">비밀번호 확인</label>
+    <input class="fi" id="jnPw2" type="password" autocomplete="new-password" maxlength="64" placeholder="한 번 더 입력">
+    <div class="err" id="jnErr"></div>
+    <button class="btn" id="jnGo">가입하고 바로 시작하기</button>
+    <button class="btn ghostline" id="jnBack">로그인으로 돌아가기</button>
+    <p class="signnote">아이디·비밀번호는 나중에 <b>계정</b>에서 바꿀 수 있습니다. 비밀번호를 잊으면 마스터가 초기 비밀번호로 되돌릴 수 있습니다.</p>
   </div>
 </div>
 
@@ -1179,7 +1205,7 @@ function viewSlip(base){
   h += '<article class="card slip">';
   h += '<div class="slip-head">';
   h +=   '<div class="sh-top"><div><div class="sh-month">'+WHO.year+'년 '+state.month+'월 급여명세서</div>'
-       +    '<div class="sh-name">'+WHO.name+'<span>입사 '+WHO.join+'</span></div></div>'
+       +    '<div class="sh-name">'+WHO.name+(WHO.join?'<span>입사 '+WHO.join+'</span>':'')+'</div></div>'
        +    '<div class="sh-badge">'+DATA.leave.근속+'년차</div></div>';
   h +=   '<div class="sh-net"><span>실지급액</span><b class="num">'+won(net)+'</b><i>원</i></div>';
   h +=   '<div class="sh-sub"><div>지급 <b class="num">'+won(payTotal)+'</b></div><div>공제 <b class="num">'+won(dedTotal)+'</b></div></div>';
@@ -1341,7 +1367,7 @@ function viewYear(base){
 function viewBase(base){
   const dec = calcMonth(DATA.months[11], base);
   const a = annualSummary(base);
-  let h = '<div class="card"><div class="card-h"><h2>임금 기준표</h2><span class="hint">입사 ' + WHO.join + '</span></div>';
+  let h = '<div class="card"><div class="card-h"><h2>임금 기준표</h2>' + (WHO.join ? '<span class="hint">입사 ' + WHO.join + '</span>' : '') + '</div>';
   h += '<div class="card-b"><div class="chain">';
   h +=  '<div class="ln"><span class="k">시급</span><span class="v">'+won(base.hourly)+'</span><span class="e">× 243h</span></div>';
   h +=  '<div class="ln"><span class="k">제수당 합계</span><span class="v">'+won(base.수당합)+'</span><span class="e">생산·장근·직급·자기개발·가족</span></div>';
@@ -1867,6 +1893,20 @@ function startPoll(){
       const ok = await fbPatch('/users/' + uid, userPushQueue[uid]);
       if(ok){ delete userPushQueue[uid]; cacheUsers(); }
     }
+    /* 마스터는 새로 가입한 사람도 목록에 바로 보이도록 인원 목록을 다시 읽는다 */
+    if(isMaster() && !Object.keys(userPushQueue).length){
+      const ru = await fbGet('/users');
+      if(ru && typeof ru === 'object' && !ru.error && !Array.isArray(ru) && Object.keys(ru).length){
+        let changed = false;
+        Object.keys(ru).forEach(function(uid){
+          if(JSON.stringify(users[uid] || null) !== JSON.stringify(ru[uid])){
+            users[uid] = ru[uid];
+            changed = true;
+          }
+        });
+        if(changed){ cacheUsers(); renderPeopleBar(); }
+      }
+    }
     if(dirty) return;
     const uid = viewUid, y = year;
     const r = await fbGet('/records/' + uid + '/' + y);
@@ -1930,6 +1970,8 @@ function findUserByLogin(q){
     return String(users[uid].loginId || '').trim().toLowerCase() === t;
   })[0];
 }
+/* 예약어 — 이름 대신 쓰면 안 되는 아이디 */
+const RESERVED_IDS = ['master','admin','administrator','root','system','관리자','마스터'];
 function checkId(id, ownUid){
   const t = String(id || '').trim();
   if(t.length < 3) return '아이디는 3자 이상으로 정해 주세요.';
@@ -1937,12 +1979,37 @@ function checkId(id, ownUid){
   if(/\s/.test(t)) return '아이디에는 공백을 쓸 수 없습니다.';
   const dup = findUserByLogin(t);
   if(dup && dup !== ownUid) return '이미 쓰고 있는 아이디입니다. 다른 아이디를 입력해 주세요.';
+  if(RESERVED_IDS.indexOf(t.toLowerCase()) >= 0) return '이 아이디는 쓸 수 없습니다. 본인 이름으로 입력해 주세요.';
   return '';
 }
 function checkPw(p, p2){
   if(!p || p.length < 4) return '비밀번호는 4자 이상으로 정해 주세요.';
   if(p !== p2) return '비밀번호 확인이 서로 다릅니다.';
   return '';
+}
+/* 가입 검증 — 이름 하나로 아이디·표시 이름을 같이 쓴다 */
+function checkJoin(nm, pw, pw2, pool){
+  const t = String(nm || '').trim();
+  if(!t) return '이름(로그인 아이디)을 입력해 주세요.';
+  if(t.length > 20) return '이름은 20자까지 쓸 수 있습니다.';
+  if(t.length < 3) return '이름은 3자 이상으로 입력해 주세요.';
+  if(/\s/.test(t)) return '이름에는 띄어쓰기를 쓸 수 없습니다.';
+  const src = pool || users;
+  const lower = t.toLowerCase();
+  const dup = Object.keys(src).filter(function(uid){
+    return String((src[uid] || {}).loginId || '').trim().toLowerCase() === lower;
+  })[0];
+  if(dup) return '이미 가입한 이름입니다. 이름 뒤에 숫자를 붙여 주세요(예: ' + t + '2).';
+  if(RESERVED_IDS.indexOf(lower) >= 0) return '이 이름으로는 가입할 수 없습니다. 본인 이름을 입력해 주세요.';
+  return checkPw(pw, pw2);
+}
+/* 가입 계정 레코드 — 이름이 아이디이자 표시 이름, 데이터는 기본 빈 템플릿 */
+function signupRecord(nm, pw, now){
+  const t = String(now || Date.now());
+  const name = String(nm || '').trim();
+  const uid = 'u' + t.toString(36) + Math.random().toString(36).slice(2, 5);
+  return { uid: uid, loginId: name, displayName: name, role: 'user', base: 'blank', join: '',
+           mustChange: false, pw: pwPack(pw), createdAt: Number(t), updatedAt: Number(t) };
 }
 function queueUserPush(uid, patch){
   users[uid] = Object.assign({}, users[uid], patch);
@@ -1961,6 +2028,7 @@ function logout(){
 /* ---------------- 화면 ---------------- */
 function setScreen(which){
   byId('scrLogin').classList.toggle('hidden', which !== 'login');
+  byId('scrJoin').classList.toggle('hidden', which !== 'join');
   byId('scrFirst').classList.toggle('hidden', which !== 'first');
   byId('appShell').classList.toggle('hidden', which !== 'app');
   window.scrollTo(0, 0);
@@ -2088,6 +2156,42 @@ async function doFirstChange(){
   hideMask();
   me = users[me.uid];
   toast(ok ? '아이디와 비밀번호를 바꿨습니다' : '오프라인: 이 기기에 저장했습니다');
+  await enterApp();
+}
+
+/* ---------------- 새 아이디 만들기(가입) ---------------- */
+function openJoin(){
+  ['jnName','jnPw','jnPw2'].forEach(function(id){ byId(id).value = ''; });
+  byId('jnErr').textContent = '';
+  setScreen('join');
+  setTimeout(function(){ try{ byId('jnName').focus(); }catch(e){} }, 120);
+}
+async function doJoin(){
+  const errEl = byId('jnErr');
+  errEl.textContent = '';
+  const nm = (byId('jnName').value || '').trim();
+  const pw = byId('jnPw').value || '';
+  const pw2 = byId('jnPw2').value || '';
+  let msg = checkJoin(nm, pw, pw2);
+  if(msg){ errEl.textContent = msg; return; }
+  showMask('가입 중…');
+  // 다른 기기에서 방금 가입한 이름까지 막을 수 있게 서버 목록으로 한 번 더 확인한다
+  const remote = await fbGet('/users');
+  const pool = (remote && typeof remote === 'object' && !remote.error && !Array.isArray(remote)) ? remote : users;
+  msg = checkJoin(nm, pw, pw2, pool);
+  if(msg){ hideMask(); errEl.textContent = msg; return; }
+  const rec = signupRecord(nm, pw);
+  const ok = await fbPut('/users/' + rec.uid, rec);
+  if(ok){ users = Object.assign({}, users, pool); }
+  else { userPushQueue[rec.uid] = rec; }
+  users[rec.uid] = rec;
+  cacheUsers();
+  hideMask();
+  byId('jnPw').value = '';
+  byId('jnPw2').value = '';
+  me = users[rec.uid];
+  saveSes(rec.uid);
+  toast(ok ? (rec.displayName + ' 님, 가입했습니다. 바로 시작합니다') : '오프라인: 이 기기에 계정을 만들었습니다');
   await enterApp();
 }
 
@@ -2245,6 +2349,13 @@ function bindShellEvents(){
   byId('liGo').addEventListener('click', doLogin);
   byId('liPw').addEventListener('keydown', function(e){ if(e.key === 'Enter') doLogin(); });
   byId('liId').addEventListener('keydown', function(e){ if(e.key === 'Enter') byId('liPw').focus(); });
+  byId('liJoin').addEventListener('click', openJoin);
+
+  byId('jnGo').addEventListener('click', doJoin);
+  byId('jnBack').addEventListener('click', function(){ setScreen('login'); });
+  byId('jnName').addEventListener('keydown', function(e){ if(e.key === 'Enter') byId('jnPw').focus(); });
+  byId('jnPw').addEventListener('keydown', function(e){ if(e.key === 'Enter') byId('jnPw2').focus(); });
+  byId('jnPw2').addEventListener('keydown', function(e){ if(e.key === 'Enter') doJoin(); });
 
   byId('fiGo').addEventListener('click', doFirstChange);
   byId('fiPw2').addEventListener('keydown', function(e){ if(e.key === 'Enter') doFirstChange(); });
