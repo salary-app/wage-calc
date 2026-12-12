@@ -1800,7 +1800,7 @@ function installNext(){
 function updateInstallBtn(){
   const b = byId('btnInstall'), shell = byId('appShell');
   if(!b) return;
-  const logged = !!(me && viewUid && shell && !shell.classList.contains('hidden'));
+  const logged = !!(me && shell && !shell.classList.contains('hidden'));
   b.classList.toggle('hidden', !installShown(logged, isStandalone(), installedOnce));
 }
 function markInstalled(){
@@ -2252,6 +2252,7 @@ async function setView(uid, y, opts){
   applyHeader();
   await loadRecord(uid, year);
   renderAll();
+  updateInstallBtn();   // 로그인 후 viewUid/me 가 정해진 뒤에 설치 버튼 상태를 다시 맞춘다
 }
 async function enterApp(){
   setScreen('app');
