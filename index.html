@@ -365,6 +365,25 @@ input.fi::placeholder{color:var(--muted)}
 @media (prefers-color-scheme: dark){ .warnbox{background:#241b08;border-color:#4a3a12;color:#e8c884} }
 .signnote{font-size:11.5px;color:var(--muted);margin-top:14px;line-height:1.5}
 .hrow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:16px}
+.remrow{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;color:var(--ink2);font-weight:700;cursor:pointer;user-select:none;width:max-content}
+.remrow input{width:17px;height:17px;margin:0;accent-color:var(--accent);flex:0 0 auto}
+
+/* 홈 화면에 앱 추가 */
+.installbanner{
+  display:flex;align-items:center;gap:11px;width:100%;text-align:left;cursor:pointer;
+  background:var(--accent-soft);border:1px solid transparent;border-radius:14px;
+  padding:11px 13px;color:var(--accent);box-shadow:var(--shadow);
+}
+.installbanner .ibemoji{font-size:19px;line-height:1;flex:0 0 auto}
+.installbanner .ibtext{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.installbanner .ibtext b{font-size:13.5px;font-weight:800;letter-spacing:-.01em}
+.installbanner .ibtext i{font-size:11px;font-style:normal;color:var(--ink2);opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.installbanner .ibgo{flex:0 0 auto;font-size:12px;font-weight:800;background:var(--accent);color:#fff;border-radius:999px;padding:6px 12px}
+@media (prefers-color-scheme: dark){ .installbanner .ibgo{color:#04120e} }
+.installbanner:active{opacity:.9}
+.installsteps{display:flex;flex-direction:column;gap:10px;margin:14px 0 4px}
+.istep{display:flex;gap:10px;font-size:13px;line-height:1.55;color:var(--ink2)}
+.istep b{flex:0 0 auto;width:21px;height:21px;border-radius:99px;background:var(--accent-soft);color:var(--accent);font-size:11.5px;display:flex;align-items:center;justify-content:center;margin-top:1px}
 
 /* 상단 컨트롤 */
 .ctrlbar{max-width:1100px;margin:0 auto;padding:0 14px 10px;display:flex;flex-direction:column;gap:8px}
@@ -447,6 +466,7 @@ input.fi::placeholder{color:var(--muted)}
     <input class="fi" id="liId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="아이디">
     <label class="fl" for="liPw">비밀번호</label>
     <input class="fi" id="liPw" type="password" autocomplete="current-password" placeholder="비밀번호">
+    <label class="remrow" for="liRemember"><input type="checkbox" id="liRemember"><span>아이디 기억</span></label>
     <div class="err" id="liErr"></div>
     <button class="btn" id="liGo">로그인</button>
     <button class="btn ghostline" id="liJoin">새 아이디 만들기</button>
@@ -514,6 +534,11 @@ input.fi::placeholder{color:var(--muted)}
   </header>
 
   <div class="ctrlbar">
+    <button class="installbanner hidden" id="btnInstall" type="button">
+      <span class="ibemoji">📲</span>
+      <span class="ibtext"><b>홈 화면에 앱 추가</b><i>주소창 없이 앱처럼 열립니다</i></span>
+      <span class="ibgo">추가</span>
+    </button>
     <div class="years" id="yearBar"></div>
     <div class="people" id="peopleBar"></div>
     <div class="syncline"><span class="syncdot" id="syncDot"></span><span id="syncText">–</span></div>
@@ -1672,6 +1697,8 @@ const YEARS = [2026, 2027];
 const SES_KEY = 'wc_ses_v1';
 const USERS_KEY = 'wc_users_cache_v1';
 const YEAR_KEY = 'wc_year_v1';
+const REMEMBER_KEY = 'wc_remember_id';       // 로그인 화면 「아이디 기억」
+const INSTALLED_KEY = 'wc_installed_v1';     // 홈 화면 추가 완료 표시
 
 let users = {};
 let me = null;
@@ -1684,6 +1711,135 @@ let dirty = false;
 let applying = false;
 let sheetBound = false;
 let userPushQueue = {};
+let rememberOn = false;      // 이번 로그인에서 「아이디 기억」이 켜져 있었는지(강제 변경 뒤 아이디 갱신용)
+let deferredPrompt = null;   // beforeinstallprompt 로 받아 둔 설치 프롬프트
+let installedOnce = false;   // 이 기기에서 설치를 마쳤는지
+
+try{ installedOnce = localStorage.getItem(INSTALLED_KEY) === '1'; }catch(e){}
+
+/* ---------------- 아이디 기억 ---------------- */
+function rememberGet(){
+  try{ return String(localStorage.getItem(REMEMBER_KEY) || ''); }catch(e){ return ''; }
+}
+function rememberSet(id){
+  const t = String(id || '').trim();
+  try{ if(t) localStorage.setItem(REMEMBER_KEY, t); else localStorage.removeItem(REMEMBER_KEY); }catch(e){}
+}
+function rememberClear(){
+  try{ localStorage.removeItem(REMEMBER_KEY); }catch(e){}
+}
+/* 계정에서 아이디를 바꿨을 때, 기억해 둔 아이디가 그 계정 것이면 새 아이디로 갱신 */
+function rememberIfMatches(oldId, newId){
+  const t = String(oldId || '').trim();
+  if(t && rememberGet() === t) rememberSet(newId);
+}
+function applyRemember(){
+  const idEl = byId('liId'), chk = byId('liRemember');
+  const saved = rememberGet();
+  if(idEl && saved && !idEl.value) idEl.value = saved;
+  if(chk) chk.checked = !!saved;
+}
+
+/* ---------------- 홈 화면에 앱 추가(설치) ---------------- */
+function isStandalone(){
+  try{
+    if(typeof window !== 'undefined' && window.matchMedia){
+      if(window.matchMedia('(display-mode: standalone)').matches) return true;
+      if(window.matchMedia('(display-mode: fullscreen)').matches) return true;
+    }
+    if(typeof navigator !== 'undefined' && navigator.standalone === true) return true;
+  }catch(e){}
+  return false;
+}
+function uaText(){
+  try{ return String((typeof navigator !== 'undefined' && navigator.userAgent) || ''); }catch(e){ return ''; }
+}
+/* 설치 안내 종류: standalone | inapp | ios | android | desktop | other */
+function installEnvOf(ua, standalone){
+  const s = String(ua || '');
+  if(standalone) return 'standalone';
+  if(/KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|FB_IAB|Line\/|DaumApps|Snapchat|Twitter|;\s*wv\)/i.test(s)) return 'inapp';
+  if(/iPhone|iPad|iPod/i.test(s)) return 'ios';
+  if(/Android/i.test(s)) return 'android';
+  if(/Windows|Macintosh|Mac OS X|X11|CrOS/i.test(s)) return 'desktop';
+  return 'other';
+}
+function installHelpOf(env){
+  if(env === 'ios') return { title:'아이폰·아이패드에서 추가', steps: [
+    '이 페이지를 Safari로 엽니다(다른 브라우저로 열었다면 Safari 주소창에 이 주소를 다시 넣어 주세요).',
+    '화면 위·아래의 공유 버튼(□↑)을 누릅니다.',
+    '목록을 내려 「홈 화면에 추가」를 고르고 오른쪽 위 「추가」를 누릅니다.'
+  ]};
+  if(env === 'inapp') return { title:'앱 안 브라우저에서는 바로 추가할 수 없습니다', steps: [
+    '오른쪽 위(또는 아래) 메뉴 ⋯·⋮ 를 누릅니다.',
+    '「다른 브라우저로 열기」·「Chrome으로 열기」를 고릅니다.',
+    '열린 크롬에서 이 버튼을 다시 누르거나, 크롬 메뉴 ⋮ → 「홈 화면에 추가」·「앱 설치」를 누릅니다.'
+  ]};
+  if(env === 'android') return { title:'크롬에서 홈 화면에 추가', steps: [
+    '크롬 오른쪽 위 ⋮ 를 누릅니다.',
+    '「홈 화면에 추가」(또는 「앱 설치」)를 누릅니다.',
+    '이름을 확인하고 「추가」를 누르면 홈 화면에 아이콘이 생깁니다.'
+  ]};
+  if(env === 'desktop') return { title:'PC 브라우저에서 설치', steps: [
+    '주소창 오른쪽의 설치 아이콘(모니터 ↓)을 누릅니다. 아이콘이 없으면 오른쪽 위 ⋮ → 「저장 및 공유」 → 「앱 설치」를 고릅니다.',
+    '「설치」를 누르면 창이 하나 뜨고, 그 창은 앱처럼 따로 열립니다.'
+  ]};
+  return { title:'홈 화면에 추가', steps: [
+    '브라우저 메뉴에서 「홈 화면에 추가」 또는 「앱 설치」를 찾아 누릅니다.',
+    '아이폰·아이패드는 Safari 공유 버튼(□↑) → 「홈 화면에 추가」입니다.'
+  ]};
+}
+/* 버튼을 보여 줄지: 로그인했고 · 설치된 앱으로 열린 게 아니고 · 아직 설치하지 않았을 때 */
+function installShown(logged, standalone, installed){
+  return !!logged && !standalone && !installed;
+}
+/* 클릭했을 때 할 일: 받아 둔 설치 프롬프트가 있으면 바로 띄우고(prompt), 없으면 안내(help) */
+function installNext(){
+  return deferredPrompt ? 'prompt' : 'help';
+}
+function updateInstallBtn(){
+  const b = byId('btnInstall'), shell = byId('appShell');
+  if(!b) return;
+  const logged = !!(me && viewUid && shell && !shell.classList.contains('hidden'));
+  b.classList.toggle('hidden', !installShown(logged, isStandalone(), installedOnce));
+}
+function markInstalled(){
+  installedOnce = true;
+  try{ localStorage.setItem(INSTALLED_KEY, '1'); }catch(e){}
+  updateInstallBtn();
+  toast('홈 화면에 추가했습니다');
+}
+function showInstallHelp(){
+  const h = installHelpOf(installEnvOf(uaText(), isStandalone()));
+  openModal('<div class="modalhead"><h3>' + esc(h.title) + '</h3><button data-close="1">✕</button></div>'
+    + '<div class="installsteps">' + h.steps.map(function(s, i){
+        return '<div class="istep"><b>' + (i + 1) + '</b><span>' + esc(s) + '</span></div>';
+      }).join('') + '</div>'
+    + '<p class="hintline">추가한 뒤에는 홈 화면 아이콘으로 열면 주소창 없이 앱처럼 실행됩니다.</p>'
+    + '<button class="btn ghostline" data-close="1">닫기</button>');
+}
+async function installClick(){
+  if(installNext() === 'prompt'){
+    const dp = deferredPrompt;
+    deferredPrompt = null;
+    try{
+      dp.prompt();
+      const ch = await dp.userChoice;
+      if(ch && ch.outcome === 'accepted'){ markInstalled(); return; }
+      toast('설치는 이 버튼으로 언제든지 다시 할 수 있습니다');
+    }catch(e){ showInstallHelp(); }
+    return;
+  }
+  showInstallHelp();
+}
+if(typeof window !== 'undefined' && window.addEventListener){
+  window.addEventListener('beforeinstallprompt', function(e){
+    try{ e.preventDefault(); }catch(err){}
+    deferredPrompt = e;
+    updateInstallBtn();
+  });
+  window.addEventListener('appinstalled', function(){ markInstalled(); });
+}
 
 /* ---------------- 해시 ---------------- */
 const SHA256 = (function(){
@@ -2031,6 +2187,8 @@ function setScreen(which){
   byId('scrJoin').classList.toggle('hidden', which !== 'join');
   byId('scrFirst').classList.toggle('hidden', which !== 'first');
   byId('appShell').classList.toggle('hidden', which !== 'app');
+  if(which === 'login') applyRemember();
+  updateInstallBtn();
   window.scrollTo(0, 0);
 }
 function baseOf(uid){
@@ -2127,6 +2285,11 @@ async function doLogin(){
   me = users[uid];
   saveSes(uid);
   pwEl.value = '';
+  /* 아이디 기억: 켜 두었으면 이 아이디를 저장, 꺼 두었으면 저장된 아이디를 지운다 */
+  const remEl = byId('liRemember');
+  rememberOn = !!(remEl && remEl.checked);
+  if(rememberOn) rememberSet(me.loginId || id);
+  else rememberClear();
   if(me.mustChange){ fillFirst(); setScreen('first'); }
   else await enterApp();
 }
@@ -2155,6 +2318,8 @@ async function doFirstChange(){
   if(!ok) userPushQueue[me.uid] = Object.assign({}, userPushQueue[me.uid] || {}, patch);
   hideMask();
   me = users[me.uid];
+  if(rememberOn) rememberSet(id);
+  else rememberClear();
   toast(ok ? '아이디와 비밀번호를 바꿨습니다' : '오프라인: 이 기기에 저장했습니다');
   await enterApp();
 }
@@ -2240,10 +2405,12 @@ async function saveAccount(){
   if(msg){ errEl.textContent = msg; return; }
   const patch = { loginId: id, updatedAt: Date.now() };
   if(pw) patch.pw = pwPack(pw);
+  const oldId = users[me.uid].loginId || '';
   showMask('저장 중…');
   const ok = await fbPatch('/users/' + me.uid, patch);
   hideMask();
   queueUserPush(me.uid, patch);
+  rememberIfMatches(oldId, id);
   me = users[me.uid];
   closeModal();
   applyHeader();
@@ -2350,6 +2517,10 @@ function bindShellEvents(){
   byId('liPw').addEventListener('keydown', function(e){ if(e.key === 'Enter') doLogin(); });
   byId('liId').addEventListener('keydown', function(e){ if(e.key === 'Enter') byId('liPw').focus(); });
   byId('liJoin').addEventListener('click', openJoin);
+  const remBox = byId('liRemember');
+  if(remBox) remBox.addEventListener('change', function(){ if(!remBox.checked) rememberClear(); });
+  const instBtn = byId('btnInstall');
+  if(instBtn) instBtn.addEventListener('click', installClick);
 
   byId('jnGo').addEventListener('click', doJoin);
   byId('jnBack').addEventListener('click', function(){ setScreen('login'); });
@@ -2400,6 +2571,7 @@ function bindShellEvents(){
 }
 (async function boot(){
   bindShellEvents();
+  applyRemember();
   showMask('불러오는 중…');
   try{ await loadUsers(); }catch(e){}
   hideMask();
